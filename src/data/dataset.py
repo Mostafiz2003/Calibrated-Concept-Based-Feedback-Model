@@ -147,6 +147,7 @@ class CUBConceptDataset(Dataset):
         split: One of 'train', 'val', 'calib', or 'test'.
         manifest_path: Path to dataset partition manifest JSON.
         concept_mapping_path: Path to selected_concepts_112.json.
+        concept_label_mode: "image_level" (default) or "class_level" (majority vote over train images).
         transform: Optional torchvision transform. If None, default split transform is used.
         image_size: Input image dimension (default: 224).
         allow_test_split: Safety flag. If False and split=='test', raises PermissionError.
@@ -162,6 +163,7 @@ class CUBConceptDataset(Dataset):
         split: str,
         manifest_path: Optional[Union[str, Path]] = None,
         concept_mapping_path: Optional[Union[str, Path]] = None,
+        concept_label_mode: str = "image_level",
         transform: Optional[Callable] = None,
         image_size: int = 224,
         allow_test_split: bool = False,
@@ -175,6 +177,12 @@ class CUBConceptDataset(Dataset):
         self.split = split.lower()
         self.image_size = image_size
         self.allow_test_split = allow_test_split
+        self.concept_label_mode = str(concept_label_mode).lower().strip()
+
+        if self.concept_label_mode not in ("image_level", "class_level"):
+            raise ValueError(
+                f"Invalid concept_label_mode '{concept_label_mode}'. Expected 'image_level' or 'class_level'."
+            )
 
         # Split Isolation Boundary Check
         if self.split == "test" and not self.allow_test_split:
@@ -229,6 +237,36 @@ class CUBConceptDataset(Dataset):
         # 3. Resolve 112 Concept Labels Matrix
         if custom_concept_matrix is not None:
             self.concept_matrix = custom_concept_matrix
+        elif self.concept_label_mode == "class_level":
+            classlevel_cache_path = project_root / "outputs" / "cub_112_concept_labels_classlevel.npy"
+            if classlevel_cache_path.exists():
+                self.concept_matrix = np.load(classlevel_cache_path)
+            else:
+                from src.data.class_level_concepts import build_class_level_concept_matrix
+                if concept_mapping_path is None:
+                    concept_mapping_path = project_root / "data" / "selected_concepts_112.json"
+                base_cache_path = project_root / "outputs" / "cub_112_concept_labels.npy"
+                base_matrix = extract_or_load_concept_matrix(
+                    dataset_root=self.dataset_root,
+                    mapping_file=Path(concept_mapping_path),
+                    cache_path=base_cache_path,
+                    total_images=len(self.image_paths),
+                )
+                if manifest_path is None:
+                    manifest_path = project_root / "outputs" / "dataset_manifest.json"
+                with open(manifest_path, "r", encoding="utf-8") as f:
+                    m_data = json.load(f)
+                train_ids = m_data["train_ids"]
+                self.concept_matrix = build_class_level_concept_matrix(
+                    image_concept_matrix=base_matrix,
+                    train_image_ids=train_ids,
+                    image_to_class=self.image_classes,
+                    total_images=len(self.image_paths),
+                )
+                try:
+                    np.save(classlevel_cache_path, self.concept_matrix)
+                except Exception as e:
+                    logger.warning(f"Could not save classlevel matrix cache: {e}")
         else:
             if concept_mapping_path is None:
                 concept_mapping_path = project_root / "data" / "selected_concepts_112.json"
@@ -300,6 +338,7 @@ def create_cub_dataloaders(
     dataset_root: Optional[Union[str, Path]] = None,
     manifest_path: Optional[Union[str, Path]] = None,
     concept_mapping_path: Optional[Union[str, Path]] = None,
+    concept_label_mode: Optional[str] = None,
     batch_size: Optional[int] = None,
     num_workers: Optional[int] = None,
     image_size: int = 224,
@@ -315,6 +354,7 @@ def create_cub_dataloaders(
         dataset_root: Path to CUB dataset directory.
         manifest_path: Path to dataset_manifest.json.
         concept_mapping_path: Path to selected_concepts_112.json.
+        concept_label_mode: "image_level" or "class_level" (defaults to config or 'image_level').
         batch_size: Batch size (defaults to config['training']['batch_size'] or 32).
         num_workers: Number of DataLoader worker threads (defaults to config or 0).
         image_size: Input image dimension (default: 224).
@@ -340,6 +380,8 @@ def create_cub_dataloaders(
         concept_mapping_path = project_root / config.get("paths", {}).get(
             "attribute_mapping_file", "data/selected_concepts_112.json"
         )
+    if concept_label_mode is None:
+        concept_label_mode = config.get("data", {}).get("concept_label_mode", "image_level")
     if batch_size is None:
         batch_size = int(config.get("training", {}).get("batch_size", 32))
     if num_workers is None:
@@ -354,6 +396,7 @@ def create_cub_dataloaders(
             split=split_lower,
             manifest_path=manifest_path,
             concept_mapping_path=concept_mapping_path,
+            concept_label_mode=concept_label_mode,
             image_size=image_size,
             allow_test_split=allow_test_split,
         )
