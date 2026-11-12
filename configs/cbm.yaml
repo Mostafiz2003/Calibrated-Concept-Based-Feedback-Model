@@ -38,6 +38,10 @@ model:
   n_classes: 200
   task_head: "linear"   # Options: "linear" (Linear 112->200), "mlp" (Sequential 112->256->200)
   mlp_hidden_dim: 256
+  task_input: "probabilities"  # Options: "probabilities" (default), "logits"
+
+loss:
+  concept_pos_weight: null     # No positive weight multiplier in main runs (null)
 
 cbm:
   # Variants: "joint", "sequential", "independent"

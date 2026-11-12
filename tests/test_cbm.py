@@ -328,6 +328,36 @@ class TestConceptBottleneckModel(unittest.TestCase):
             self.assertEqual(c_item1[0].item(), 1.0)
             self.assertEqual(c_item1[1].item(), 0.0)
 
+    def test_10_task_input_default_probabilities(self):
+        """10. Default task_input is 'probabilities' and passes sigmoid(logits) to task head."""
+        cbm = build_cbm(backbone_name="resnet18", pretrained=False)
+        self.assertEqual(cbm.task_input, "probabilities")
+
+        cbm.eval()
+        with torch.no_grad():
+            out = cbm(self.dummy_images)
+            expected_species = cbm.task_head(out.concept_probs)
+            unexpected_species = cbm.task_head(out.concept_logits)
+
+        self.assertTrue(torch.allclose(out.species_logits, expected_species, atol=1e-6))
+        # Ensure it does NOT equal raw logits passed to task head
+        self.assertFalse(torch.allclose(out.species_logits, unexpected_species, atol=1e-4))
+
+    def test_11_task_input_logits_mode(self):
+        """11. task_input='logits' passes unnormalized concept logits directly to task head."""
+        cbm = build_cbm(backbone_name="resnet18", pretrained=False, task_input="logits")
+        self.assertEqual(cbm.task_input, "logits")
+
+        cbm.eval()
+        with torch.no_grad():
+            out = cbm(self.dummy_images)
+            expected_species = cbm.task_head(out.concept_logits)
+            unexpected_species = cbm.task_head(out.concept_probs)
+
+        self.assertTrue(torch.allclose(out.species_logits, expected_species, atol=1e-6))
+        # Ensure it does NOT equal probabilities passed to task head
+        self.assertFalse(torch.allclose(out.species_logits, unexpected_species, atol=1e-4))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -186,7 +186,7 @@ class ConceptBottleneckModel(nn.Module):
     Pipeline:
       1. x -> ConceptEncoder -> concept_logits [B, 112]
       2. concept_probs = sigmoid(concept_logits) [B, 112]
-      3. species_logits = task_head(concept_probs) [B, 200]
+      3. species_logits = task_head(concept_probs if task_input=='probabilities' else concept_logits) [B, 200]
 
     Strict Guarantee:
       The TaskHead has NO structural or computational access to backbone image features.
@@ -197,12 +197,19 @@ class ConceptBottleneckModel(nn.Module):
         self,
         concept_encoder: ConceptEncoder,
         task_head: TaskHead,
+        task_input: str = "probabilities",
     ):
         super().__init__()
         self.concept_encoder = concept_encoder
         self.task_head = task_head
         self.n_concepts = concept_encoder.n_concepts
         self.n_classes = task_head.n_classes
+        self.task_input = str(task_input).lower().strip()
+
+        if self.task_input not in ("probabilities", "logits"):
+            raise ValueError(
+                f"Invalid task_input '{task_input}'. Expected 'probabilities' or 'logits'."
+            )
 
     def forward(self, images: torch.Tensor) -> CBMOutput:
         """
@@ -217,7 +224,11 @@ class ConceptBottleneckModel(nn.Module):
         """
         concept_logits = self.concept_encoder(images)
         concept_probs = torch.sigmoid(concept_logits)
-        species_logits = self.task_head(concept_probs)
+
+        if self.task_input == "logits":
+            species_logits = self.task_head(concept_logits)
+        else:
+            species_logits = self.task_head(concept_probs)
 
         return CBMOutput(
             concept_logits=concept_logits,

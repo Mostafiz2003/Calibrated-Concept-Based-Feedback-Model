@@ -26,6 +26,7 @@ def build_cbm(
     n_classes: Optional[int] = None,
     head_type: Optional[str] = None,
     hidden_dim: Optional[int] = None,
+    task_input: Optional[str] = None,
     weights_path: Optional[Union[str, Path]] = None,
 ) -> ConceptBottleneckModel:
     """
@@ -39,6 +40,7 @@ def build_cbm(
         n_classes: Number of species classes (default: 200).
         head_type: 'linear' or 'mlp'.
         hidden_dim: Hidden dimension if head_type == 'mlp'.
+        task_input: 'probabilities' (default) or 'logits'.
         weights_path: Optional local weights path.
 
     Returns:
@@ -59,6 +61,7 @@ def build_cbm(
     classes = n_classes or data_cfg.get("num_classes") or model_cfg.get("n_classes", 200)
     h_type = head_type or model_cfg.get("task_head", "linear")
     h_dim = hidden_dim or model_cfg.get("mlp_hidden_dim", 256)
+    t_input = task_input or model_cfg.get("task_input", "probabilities")
 
     backbone, feat_dim = build_backbone(
         name=b_name,
@@ -82,6 +85,7 @@ def build_cbm(
     return ConceptBottleneckModel(
         concept_encoder=concept_encoder,
         task_head=task_head,
+        task_input=t_input,
     )
 
 
