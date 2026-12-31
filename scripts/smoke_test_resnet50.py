@@ -303,3 +303,4 @@ if __name__ == "__main__":
         allow_cpu=args.allow_cpu,
         data_dir_override=args.data_dir,
     )
+

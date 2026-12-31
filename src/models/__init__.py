@@ -17,6 +17,7 @@ from src.models.recognition_model import (
     DualHeadRecognitionModel,
     JointRecognitionLoss,
 )
+from src.models.vit_model import DualHeadViTBase16
 
 __all__ = [
     # Attention & Multiscale modules
@@ -33,6 +34,7 @@ __all__ = [
     "DualHeadRecognitionModel",
     "DualHeadEfficientNetB2",
     "DualHeadConvNeXtTiny",
+    "DualHeadViTBase16",
     # Factories
     "build_concept_predictor",
     "build_recognition_model",

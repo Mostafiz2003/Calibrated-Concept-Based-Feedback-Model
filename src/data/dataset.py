@@ -16,7 +16,7 @@ Guarantees:
 import json
 import logging
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple, Union
+from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 from PIL import Image
@@ -35,33 +35,68 @@ IMAGENET_MEAN = [0.485, 0.456, 0.406]
 IMAGENET_STD = [0.229, 0.224, 0.225]
 
 
-def get_cub_transforms(split: str, image_size: int = 224) -> transforms.Compose:
+def _resolve_interpolation(interpolation: Optional[str]) -> Optional[transforms.InterpolationMode]:
+    """Maps string interpolation name to torchvision InterpolationMode."""
+    if interpolation is None:
+        return None
+    interp_map = {
+        "bilinear": transforms.InterpolationMode.BILINEAR,
+        "bicubic": transforms.InterpolationMode.BICUBIC,
+        "nearest": transforms.InterpolationMode.NEAREST,
+    }
+    key = interpolation.lower().strip()
+    if key not in interp_map:
+        raise ValueError(f"Unsupported interpolation mode '{interpolation}'. Expected one of: {list(interp_map.keys())}")
+    return interp_map[key]
+
+
+def get_cub_transforms(
+    split: str,
+    image_size: int = 224,
+    mean: Optional[Sequence[float]] = None,
+    std: Optional[Sequence[float]] = None,
+    interpolation: Optional[str] = None,
+    crop_pct: Optional[float] = None,
+) -> transforms.Compose:
     """
     Returns image transformations for a given dataset split.
 
     Args:
         split: One of 'train', 'val', 'calib', or 'test'.
         image_size: Target square image dimension (default: 224).
+        mean: Optional channel normalization mean (defaults to IMAGENET_MEAN).
+        std: Optional channel normalization std (defaults to IMAGENET_STD).
+        interpolation: Optional resize interpolation mode ('bilinear', 'bicubic', 'nearest').
+        crop_pct: Optional evaluation crop percentage (defaults to 224/256 ratio).
 
     Returns:
         torchvision transforms.Compose pipeline.
     """
-    normalize = transforms.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD)
-    resize_dim = int(round(image_size * 256.0 / 224.0))  # 256 for 224
+    norm_mean = list(mean) if mean is not None else IMAGENET_MEAN
+    norm_std = list(std) if std is not None else IMAGENET_STD
+    normalize = transforms.Normalize(mean=norm_mean, std=norm_std)
+
+    if crop_pct is not None and 0.0 < float(crop_pct) <= 1.0:
+        resize_dim = int(round(image_size / float(crop_pct)))
+    else:
+        resize_dim = int(round(image_size * 256.0 / 224.0))  # 256 for 224
+
+    interp_mode = _resolve_interpolation(interpolation)
+    resize_kwargs = {"interpolation": interp_mode} if interp_mode is not None else {}
 
     if split == "train":
-        # Data augmentation applied ONLY to the training split
+        # Data augmentation applied ONLY to the training split (aspect-ratio preserving Resize)
         return transforms.Compose([
-            transforms.Resize((resize_dim, resize_dim)),
+            transforms.Resize(resize_dim, **resize_kwargs),
             transforms.RandomCrop(image_size),
             transforms.RandomHorizontalFlip(p=0.5),
             transforms.ToTensor(),
             normalize,
         ])
     elif split in ("val", "calib", "test"):
-        # Deterministic evaluation transforms (no random crops or flips)
+        # Deterministic evaluation transforms (aspect-ratio preserving Resize, no random crops/flips)
         return transforms.Compose([
-            transforms.Resize((resize_dim, resize_dim)),
+            transforms.Resize(resize_dim, **resize_kwargs),
             transforms.CenterCrop(image_size),
             transforms.ToTensor(),
             normalize,
@@ -166,6 +201,10 @@ class CUBConceptDataset(Dataset):
         concept_label_mode: str = "image_level",
         transform: Optional[Callable] = None,
         image_size: int = 224,
+        mean: Optional[Sequence[float]] = None,
+        std: Optional[Sequence[float]] = None,
+        interpolation: Optional[str] = None,
+        crop_pct: Optional[float] = None,
         allow_test_split: bool = False,
         custom_image_paths: Optional[Dict[int, str]] = None,
         custom_image_classes: Optional[Dict[int, int]] = None,
@@ -201,7 +240,14 @@ class CUBConceptDataset(Dataset):
         if transform is not None:
             self.transform = transform
         else:
-            self.transform = get_cub_transforms(self.split, image_size=self.image_size)
+            self.transform = get_cub_transforms(
+                self.split,
+                image_size=self.image_size,
+                mean=mean,
+                std=std,
+                interpolation=interpolation,
+                crop_pct=crop_pct,
+            )
 
         project_root = Path(__file__).resolve().parent.parent.parent
 
@@ -342,6 +388,10 @@ def create_cub_dataloaders(
     batch_size: Optional[int] = None,
     num_workers: Optional[int] = None,
     image_size: int = 224,
+    mean: Optional[Sequence[float]] = None,
+    std: Optional[Sequence[float]] = None,
+    interpolation: Optional[str] = None,
+    crop_pct: Optional[float] = None,
     pin_memory: bool = False,
     splits: Tuple[str, ...] = ("train", "val", "calib"),
     allow_test_split: bool = False,
@@ -398,6 +448,10 @@ def create_cub_dataloaders(
             concept_mapping_path=concept_mapping_path,
             concept_label_mode=concept_label_mode,
             image_size=image_size,
+            mean=mean,
+            std=std,
+            interpolation=interpolation,
+            crop_pct=crop_pct,
             allow_test_split=allow_test_split,
         )
 
