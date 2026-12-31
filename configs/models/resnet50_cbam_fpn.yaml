@@ -23,4 +23,3 @@ training:
   lambda_species: 1.0
   lambda_concept: 0.2
   early_stopping_patience: 10
-

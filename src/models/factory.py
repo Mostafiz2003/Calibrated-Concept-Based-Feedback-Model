@@ -23,6 +23,7 @@ from src.models.concept_model import ConceptPredictor, build_concept_predictor
 from src.models.convnext_model import DualHeadConvNeXtTiny
 from src.models.efficientnet_model import DualHeadEfficientNetB2
 from src.models.recognition_model import DualHeadOutput, DualHeadRecognitionModel
+from src.models.vit_model import DEFAULT_VIT_TIMM_MODEL, DualHeadViTBase16
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +33,7 @@ SUPPORTED_ARCHITECTURES = {
     "resnet50_cbam_fpn": "E4",
     "efficientnet_b2": "E5",
     "convnext_tiny": "E6",
+    "vit_base_16": "E7",
     # Legacy / Baseline
     "resnet18_concept_baseline": "E1",
 }
@@ -70,6 +72,7 @@ def build_recognition_model(
         "e4": "resnet50_cbam_fpn",
         "e5": "efficientnet_b2",
         "e6": "convnext_tiny",
+        "e7": "vit_base_16",
     }
     if name in id_map:
         name = id_map[name]
@@ -121,6 +124,18 @@ def build_recognition_model(
             num_classes=num_classes,
             num_concepts=num_concepts,
             pretrained=pretrained,
+            weights_path=weights_path,
+        )
+
+    elif name == "vit_base_16":
+        timm_model_name = DEFAULT_VIT_TIMM_MODEL
+        if config and "timm_model_name" in config:
+            timm_model_name = str(config["timm_model_name"])
+        return DualHeadViTBase16(
+            num_classes=num_classes,
+            num_concepts=num_concepts,
+            pretrained=pretrained,
+            timm_model_name=timm_model_name,
             weights_path=weights_path,
         )
 

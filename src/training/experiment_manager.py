@@ -114,7 +114,7 @@ class ExperimentManager:
 
         if is_best:
             exp["best_epoch"] = epoch
-            exp["best_val_species_top1"] = val_metrics.get("species_top1_acc", 0.0)
+            exp["best_val_species_top1"] = val_metrics.get("species_top1_accuracy", 0.0)
             exp["best_val_concept_f1"] = val_metrics.get("concept_macro_f1", 0.0)
             exp["best_val_total_loss"] = val_metrics.get("total_loss", float("inf"))
 

@@ -1,0 +1,358 @@
+\documentclass[10pt, conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+% Standard IEEE packages (no geometry overrides, no manual page numbers)
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage[hidelinks]{hyperref}
+
+% Uncomment and replace with conference-assigned copyright text before camera-ready PDF eXpress upload:
+% \IEEEpubid{\makebox[\columnwidth]{979-8-XXXX-XXXX-X/26/\$31.00~\copyright~2026 IEEE \hfill} \hspace{\columnsep}\makebox[\columnwidth]{ }}
+
+\begin{document}
+
+\title{Calibrated Uncertainty-Aware Concept Bottleneck Models for Efficient Human--AI Bird Species Recognition}
+
+\author{
+    \IEEEauthorblockN{Mostafizur Rahman}
+    \IEEEauthorblockA{\textit{Department of Computer Science and Engineering}\\
+    \textit{Northern University Bangladesh}\\
+    Dhaka, Bangladesh\\
+    Student ID: 41230301942}
+    \and
+    \IEEEauthorblockN{Ayesha Siddiqua}
+    \IEEEauthorblockA{\textit{Department of Computer Science and Engineering}\\
+    \textit{Northern University Bangladesh}\\
+    Dhaka, Bangladesh\\
+    Senior Lecturer (Supervisor)}
+}
+
+\maketitle
+
+\begin{abstract}
+Concept Bottleneck Models (CBMs) improve the interpretability of fine-grained visual recognition by predicting human-understandable attributes before classifying a target species, enabling test-time human intervention. However, raw concept probabilities are frequently miscalibrated, arbitrary review thresholds fail to quantify uncertainty or review burden, and noisy annotations can severely degrade correction reliability. This paper presents a controlled empirical evaluation of a calibrated concept-based feedback framework on the CUB-200-2011 dataset (11,788 images, 200 species, 112 canonical visual attributes) using strictly isolated training (4,794), validation (600), calibration (600), and official test (5,794) partitions. First, we show that noisy per-image attribute annotations (0.8627 intra-class consistency) cause naive concept interventions to reduce accuracy sharply, whereas train-only majority-vote class-level supervision raises concept-to-class agreement to 0.9934 AUC and 0.8492 macro-F1. Second, over three seeds (42, 1, 2) at $448\times 448$, our ResNet-50 backbone achieves $83.14 \pm 0.23\%$ black-box accuracy and $80.94 \pm 0.19\%$ CBM accuracy ($81.16 \pm 0.21\%$ macro-F1), while post-hoc temperature scaling reduces expected calibration error to 0.0022 on test (seed 42). Third, split conformal prediction closely matches nominal coverage on test (0.9542, 0.9076, and 0.8099 for targets 0.95, 0.90, and 0.80). Under simulated oracle feedback across three seeds, lowest-confidence selection (P1) improves test accuracy to $88.58 \pm 0.23\%$ ($k=5$), $92.65 \pm 0.17\%$ ($k=10$), and $97.13 \pm 0.22\%$ ($k=20$), far above random selection, while intervention-aware (Joint) task-head training yields no measurable gain over Independent or Sequential linear heads ($\le 0.02$ points). A hybrid adaptive-budget policy (seed 42) reaches 90.37\%, 95.31\%, and 98.29\% versus 87.95\%, 93.22\%, and 97.46\% for fixed-$k$ P1, and P1 continues to outperform random selection even under 20\% simulated feedback noise.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Concept bottleneck models, uncertainty calibration, temperature scaling, split conformal prediction, human-in-the-loop intervention, fine-grained visual recognition, CUB-200-2011.
+\end{IEEEkeywords}
+
+\section{Introduction}
+\label{sec:intro}
+
+Deep convolutional and transformer architectures achieve strong accuracy in fine-grained visual categorization, yet their end-to-end mappings ($x \rightarrow y$) remain opaque to domain experts who must verify or correct predictions. Concept Bottleneck Models (CBMs) \cite{koh2020concept} address this limitation by introducing an intermediate layer of human-interpretable attributes ($x \rightarrow c \rightarrow y$), such as bill shape, crown color, or wing pattern, so that users can inspect intermediate reasoning and intervene directly on erroneous concepts at test time.
+
+Despite their conceptual appeal, the practical efficiency of human--AI correction depends critically on three reliability questions. First, \emph{calibration}: if a model outputs overconfident wrong concept probabilities, uncertainty-based review fails to surface the most error-prone attributes \cite{guo2017calibration}. Second, \emph{principled flagging}: arbitrary confidence thresholds offer no distribution-free coverage guarantee and do not adapt the review burden to image difficulty \cite{angelopoulos2021gentle}. Third, \emph{supervision noise and intervention protocol}: as Shin \emph{et al.} \cite{shin2023closer} demonstrated, both the concept-selection policy and replacement implementation strongly govern intervention outcomes, while noisy attribute labels can turn test-time corrections into accuracy degradation.
+
+Rather than proposing a complex new dependency-graph architecture, this paper isolates and evaluates whether \emph{calibrated confidence} and \emph{split conformal prediction} can allocate a limited human-correction budget more efficiently than random or fixed-budget review within a single, leak-free experimental pipeline on CUB-200-2011 \cite{wah2011caltech}. Specifically, we make four contributions:
+\begin{enumerate}
+    \item \textbf{Empirical diagnosis of concept label noise:} We show that image-level CUB-200-2011 attribute noise causes standard interventions to fail sharply (dropping accuracy from 67.33\% to 45.67\% at $\alpha=0.10$), and we demonstrate that train-only class-level majority-vote targets resolve this bottleneck cleanly without test leakage.
+    \item \textbf{Calibrated and conformal concept flagging:} Combining temperature scaling \cite{guo2017calibration} on the validation split with per-concept split conformal prediction \cite{angelopoulos2021gentle} on a dedicated calibration split achieves near-exact nominal coverage on the 5,794-image official test set while leaving up to 39.5\% of images requiring zero queries ($\alpha=0.05$).
+    \item \textbf{Controlled intervention and hybrid adaptive-budget evaluation:} Across fixed budgets ($k \in \{5, 10, 20\}$), multi-seed replications ($n=3$), task-head training schemes, and feedback corruption rates ($\eta \in \{0.00, 0.05, 0.10, 0.20\}$), we show significant gains via paired bootstrap confidence intervals and introduce a hybrid adaptive-budget policy (conformal count + confidence ranking) that consistently outperforms both conformal-only and fixed-$k$ policies at matched average query budgets.
+    \item \textbf{Leak-free reproducibility and backbone comparison:} We enforce strict four-way split isolation (0\% pairwise overlap) across all experiments and report validation results for an extended Vision Transformer backbone (ViT-Base/16) alongside ResNet-50 baselines as a foundation for future multi-backbone calibration.
+\end{enumerate}
+
+\section{Related Work}
+\label{sec:related}
+
+\textbf{Concept Bottleneck Models.} Koh \emph{et al.} \cite{koh2020concept} formalized independent, sequential, and joint CBMs and showed that test-time interventions on predicted concepts can boost task accuracy. Subsequent studies highlighted critical reliability caveats: Margeloiu \emph{et al.} \cite{margeloiu2021concept} questioned whether CBMs learn visually faithful concepts rather than unintended shortcuts, and Sawada and Nakamura \cite{sawada2022concept} addressed concept incompleteness by introducing additional unsupervised concepts.
+
+\textbf{Interventions and Structured Extensions.} Shin \emph{et al.} \cite{shin2023closer} systematically analyzed intervention selection policies, cost, granularity, and replacement strategies, showing that informed selection outperforms random editing. Vandenhirtz \emph{et al.} \cite{vandenhirtz2024stochastic} proposed Stochastic CBMs (SCBMs) that learn non-diagonal Gaussian distributions over concept logits so intervening on one concept propagates updates to correlated concepts. Most recently, Kalampalikis \emph{et al.} \cite{kalampalikis2026cream} introduced CREAM to explicitly encode concept--concept and concept--task reasoning while studying concept leakage and incomplete attribute sets. In contrast to SCBM and CREAM---which alter model representation to encode relational structure---our study focuses specifically on post-hoc calibration, distribution-free conformal flagging, and controlled evaluation of intervention budgets, noting dependency modeling and complete concept coverage as orthogonal future extensions.
+
+\textbf{Calibration and Conformal Prediction.} Temperature scaling \cite{guo2017calibration} rescales logits by a single scalar $T>0$ fitted by negative log-likelihood (NLL) minimization on held-out validation data, preserving argmax rankings while improving probability reliability measured by Expected Calibration Error (ECE). Split conformal prediction \cite{angelopoulos2021gentle} provides finite-sample, distribution-free marginal coverage guarantees using a separate exchangeable calibration split, constructing prediction sets whose size directly reflects per-instance uncertainty.
+
+\section{Methodology}
+\label{sec:method}
+
+\subsection{Dataset, Concept Curation, and Strict Split Isolation}
+We use the Caltech-UCSD Birds-200-2011 (CUB-200-2011) dataset \cite{wah2011caltech}, consisting of 11,788 images across 200 fine-grained bird species and 312 binary visual attributes per image. All images and cross-reference tables were audited with zero missing or corrupt files. Following standard CUB concept-filtering practice, we freeze a canonical subset of $C = 112$ visually discriminative attributes (saved as an immutable mapping from concept indices $0\text{--}111$ to original 1-based CUB attribute IDs).
+
+To eliminate leakage between model selection, calibration, conformal quantile estimation, and final reporting, we partition the official 5,994-image CUB training split using stratified sampling ($\text{seed}=42$) while keeping the official 5,794-image test split strictly locked until final evaluation:
+\begin{itemize}
+    \item \textbf{Training ($\mathcal{D}_{\text{tr}}$, $n=4{,}794$):} Gradient updates for backbones, class-level concept prototypes, and task predictors.
+    \item \textbf{Validation ($\mathcal{D}_{\text{val}}$, $n=600$, 3/species):} Model selection, early stopping, and temperature scaling ($T$).
+    \item \textbf{Calibration ($\mathcal{D}_{\text{cal}}$, $n=600$, 3/species):} Dedicated strictly to per-concept split conformal quantile computation ($\hat{q}_j$).
+    \item \textbf{Official Test ($\mathcal{D}_{\text{te}}$, $n=5{,}794$):} Touched once per finalized configuration for unbiased reporting.
+\end{itemize}
+Automated isolation verification confirmed exactly zero pairwise overlap across all four partitions and exact identity with the official CUB train/test split flags.
+
+\subsection{Dual-Head Recognition Backbones}
+To support both black-box species recognition and concept-bottleneck evaluation under a unified interface, each recognition model extracts a penultimate representation $h(x) \in \mathbb{R}^d$ and produces dual logits: species logits $s(x) \in \mathbb{R}^{200}$ and concept logits $z(x) \in \mathbb{R}^{112}$. We train the primary ImageNet-pretrained ResNet-50 \cite{he2016deep} backbone ($d=2048$, 24.15M parameters) using the multi-task objective
+\begin{equation}
+\mathcal{L}_{\text{total}} = \mathcal{L}_{\text{CE}}(s(x), y) + \lambda_c \,\mathcal{L}_{\text{BCE}}(z(x), c),
+\label{eq:multitask}
+\end{equation}
+with $\lambda_c = 0.2$ for initial image-level training (40 epochs, AdamW, backbone LR $10^{-4}$, head LR $10^{-3}$, weight decay $10^{-4}$, $224\times 224$) and $\lambda_c = 1.0$ during 10-epoch class-level fine-tuning at both $224\times 224$ and $448\times 448$ (batch size 12, backbone LR $5\times 10^{-5}$, head LR $5\times 10^{-4}$, cosine annealing, automatic mixed precision).
+
+To assess label noise objectively, class-level concept vectors $c^{\text{cls}}_y \in \{0,1\}^{112}$ are constructed exclusively from $\mathcal{D}_{\text{tr}}$ via per-species majority vote ($c^{\text{cls}}_{y,j} = \mathbb{I}[\bar{c}^{\text{tr}}_{y,j} \ge 0.5]$), yielding 200 unique class signatures with zero validation or test leakage.
+
+\subsection{Extended Architecture Suite}
+Beyond ResNet-50 (E2), our unified model factory implements ResNet-50+CBAM (E3, 24.84M), ResNet-50+CBAM+FPN (E4, 30.29M), EfficientNet-B2 (E5, 8.14M), ConvNeXt-Tiny (E6, 28.06M), and Vision Transformer ViT-Base/16 \cite{dosovitskiy2021image} (E7, \texttt{vit\_base\_patch16\_224.augreg\_in21k\_ft\_in1k}, 86.04M parameters, $d=768$). All architectures passed shape, gradient-flow, and checkpoint-recovery verification in a 95-test automated suite; E7 was additionally trained on image-level labels with differential learning rates ($3\times 10^{-5}$ backbone, $10^{-3}$ heads, weight decay 0.05, effective batch size 32 via batch size 8 and gradient accumulation 4).
+
+\subsection{Temperature Scaling and Split Conformal Flagging}
+Given frozen concept logits $z(x) \in \mathbb{R}^{112}$, we fit a global scalar temperature $T > 0$ on $\mathcal{D}_{\text{val}}$ using L-BFGS to minimize binary NLL, yielding calibrated probabilities:
+\begin{equation}
+p_j(x) = \sigma\!\left(\frac{z_j(x)}{T}\right), \quad j \in \{1,\dots,112\}.
+\label{eq:temp}
+\end{equation}
+Calibration quality is measured by 15-bin binary ECE:
+\begin{equation}
+\text{ECE} = \sum_{b=1}^{15} \frac{|B_b|}{M} \left|\text{acc}(B_b) - \text{conf}(B_b)\right|,
+\label{eq:ece}
+\end{equation}
+where $M = N \times 112$ pooled binary concept predictions are partitioned into equal-width bins $B_b$.
+
+For distribution-free uncertainty flagging, we compute per-concept nonconformity scores on $\mathcal{D}_{\text{cal}}$ ($n=600$):
+\begin{equation}
+s_{i,j} = \begin{cases} 1 - p_j(x_i), & \text{if } c_{i,j} = 1, \\ p_j(x_i), & \text{if } c_{i,j} = 0. \end{cases}
+\label{eq:ncscore}
+\end{equation}
+At nominal miscoverage level $\alpha \in \{0.05, 0.10, 0.20\}$, the conformal quantile $\hat{q}_j(\alpha)$ is the $\lceil (n+1)(1-\alpha) \rceil$-th smallest value among $\{s_{i,j}\}_{i \in \mathcal{D}_{\text{cal}}}$. For any test image $x$, the prediction set is
+\begin{equation}
+\mathcal{C}_j(x) = \{y \in \{0,1\} : \mathbb{I}[y=0]\,p_j(x) + \mathbb{I}[y=1]\,(1-p_j(x)) \le \hat{q}_j(\alpha)\}.
+\label{eq:cset}
+\end{equation}
+A concept is \emph{flagged for review} whenever $|\mathcal{C}_j(x)| \ne 1$ (either uncertain $\{0,1\}$ or empty $\emptyset$). By split conformal exchangeability \cite{angelopoulos2021gentle}, marginal coverage satisfies $\mathbb{P}(c_j \in \mathcal{C}_j(x)) \ge 1 - \alpha$.
+
+\subsection{Concept-to-Species Task Predictor and Intervention Protocol}
+Frozen calibrated concept vectors $p(x) \in [0,1]^{112}$ drive a lightweight task predictor $f_\phi(p) \rightarrow \mathbb{R}^{200}$ (linear layer or MLP-256). To support test-time human feedback without distribution mismatch, our intervention-aware variant replaces a random per-image fraction $r \sim \mathcal{U}(0, r_{\max})$ of predicted concepts with ground-truth values during training. We compare three task-head training schemes across three seeds ($42, 1, 2$): \emph{Independent} (trained on ground-truth concepts), \emph{Sequential} (trained on predicted probabilities), and \emph{Joint+Intervention} (trained on predicted probabilities with random concept edits; linear and MLP-256).
+
+At test time, we evaluate three fixed-budget ($k$ edits per image) selection policies, a novel \emph{Hybrid} adaptive-budget policy, and two replacement strategies:
+\begin{itemize}
+    \item \textbf{P1 (Lowest Calibrated Confidence):} Selects the $k$ concepts with smallest $\max(p_j, 1 - p_j)$.
+    \item \textbf{P2 (Conformal-Flagged):} Prioritizes non-singleton concepts ($|\mathcal{C}_j(x)| \ne 1$), breaking ties by lowest confidence.
+    \item \textbf{P3 (Random Control):} Uniformly random selection averaged over multiple random seeds.
+    \item \textbf{Hybrid Adaptive-Budget ($k_i$ + P1):} Uses the number of conformal-flagged concepts $k_i = \sum_j \mathbb{I}[|\mathcal{C}_j(x_i)| \ne 1]$ to allocate \emph{how many} questions each image receives, while using P1 confidence ranking to select \emph{which} $k_i$ concepts to query.
+    \item \textbf{Replacements S1 / S2:} S1 sets edited probabilities directly to $c^{\text{fb}}_j \in \{0,1\}$; S2 substitutes the 90th-percentile positive or 10th-percentile negative training logit through $\sigma(\cdot)$.
+\end{itemize}
+To evaluate imperfect human feedback (RQ5), each selected concept label is independently flipped ($c^{\text{fb}}_j \leftarrow 1 - c^{\text{fb}}_j$) with noise probability $\eta \in \{0.00, 0.05, 0.10, 0.20\}$. Uncertainty of accuracy differences on identical test images is quantified via paired bootstrap resampling ($B = 2{,}000$) yielding 95\% confidence intervals (CIs).
+
+\section{Experiments and Results}
+\label{sec:experiments}
+
+\subsection{Label Noise Diagnosis and Backbone Progression}
+Table~\ref{tab:noise_diag} summarizes the decisive diagnostic finding between our initial image-level ResNet-50 experiment (E2, $224\times 224$) and our class-level fine-tuned ResNet-50 ($448\times 448$). Raw per-image CUB annotations exhibit an intra-class consistency of only 0.8627 on $\mathcal{D}_{\text{tr}}$, and image-level vs.\ class-level validation agreement is 0.8542. Consequently, even oracle image-level ground-truth concepts yield an upper-bound species accuracy of only 37.33\%, whereas train-derived class-level prototypes yield 100.00\% separability (200/200 unique vectors). Against class-level validation labels, the $448\times 448$ backbone achieves 0.9934 concept macro-AUC and 0.8492 macro-F1 (versus 0.7358 AUC and 0.4252 F1 on noisy image-level labels).
+
+\begin{table}[htbp]
+\caption{Impact of Attribute Label Noise on Concept Quality and Oracle Species Accuracy (Validation Split, $n=600$)}
+\label{tab:noise_diag}
+\centering
+\small
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Diagnostic Metric} & \textbf{Image-Level} & \textbf{Class-Level} \\
+\midrule
+Train intra-class consistency & 0.8627 & 1.0000 \\
+Unique species vectors (/200) & -- & 200 / 200 \\
+Val image vs.\ class agreement & \multicolumn{2}{c}{0.8542} \\
+Oracle GT $\rightarrow$ species upper bound & 0.3733 & 1.0000 \\
+Concept Macro-AUC (val, 448px) & 0.7358 & \textbf{0.9934} \\
+Concept Macro-F1 (val, 448px) & 0.4252 & \textbf{0.8492} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Across backbones on $\mathcal{D}_{\text{val}}$ ($n=600$): ResNet-50 E2 ($224\times 224$, image-level) reached 83.17\% species top-1 (best epoch 33/40); ViT-Base/16 E7 ($224\times 224$, image-level, 86.04M params) achieved \textbf{87.50\%} validation species top-1 (best epoch 16, concept macro-F1 46.5\%; peak concept F1 47.3\% at epoch 14), demonstrating the strong potential of transformer backbones for future class-level calibration. Adding positive-class weighting to ViT (E8A) lifted concept macro-F1 to 49.7\% at a trade-off in species accuracy (85.50\%). Fine-tuning ResNet-50 with class-level labels at $448\times 448$ reached 84.67\% validation species accuracy (epoch 5) and 84.92\% concept macro-F1 (epoch 8, checkpoint used: 84.33\% val species top-1), improving official test black-box accuracy from 80.38\% ($224\times 224$) to 82.90\% ($448\times 448$; 3-seed mean $83.14 \pm 0.23\%$; 3-seed ensemble 83.97\%).
+
+\subsection{Negative Result Under Noisy Image-Level Supervision}
+In our initial E2 run ($224\times 224$, image-level labels, $T=1.2190$, val NLL $0.3286 \rightarrow 0.3234$), the concept-only MLP achieved 67.33\% validation accuracy (66.18\% macro-F1). However, intervening with image-level ground-truth concepts \emph{severely degraded} accuracy across all policies at $\alpha \le 0.10$: at $\alpha=0.10$ (10,954 concept edits), accuracy fell to 45.67\% (Conformal S1), 54.33\% (Conformal S2), 45.33\% (Lowest-conf S1), 52.67\% (Lowest-conf S2), and 60.52\% / 64.05\% (Random S1/S2). At $\alpha=0.05$ (20,353 edits), Conformal S1 dropped to 36.33\% (difference vs.\ baseline: $-0.217$ at $\alpha=0.10$, 95\% CI $[-0.257, -0.178]$). This negative result directly motivated our transition to class-level supervision and demonstrates that unmitigated per-image annotation noise invalidates naive intervention evaluation.
+
+\subsection{Calibration and Conformal Coverage (RQ1, RQ2)}
+Table~\ref{tab:conformal} reports calibration and split conformal prediction results for the class-level ResNet-50 ($448\times 448$) model. Temperature scaling ($T = 1.5703$, fitted on $\mathcal{D}_{\text{val}}$) reduces 15-bin binary ECE by 69.3\%, from 0.0088 to \textbf{0.0027} on validation, and achieves \textbf{0.0022} ECE on the locked 5,794-image official test set (confirming \textbf{H1}). Per-concept split conformal prediction satisfies nominal coverage targets tightly on both validation and test splits across all tested $\alpha$ levels (confirming \textbf{H2}): at $\alpha=0.05$, test coverage is 0.9542 (target 0.95) with only 3.52\% flagged concepts (3.94 questions/image) and 39.5\% of test images requiring \emph{zero} queries. At $\alpha=0.10$, test coverage is 0.9076 (target 0.90) with 8.60\% flagged (9.63 questions/image; 18.6\% zero-query images).
+
+\begin{table}[htbp]
+\caption{Split Conformal Prediction Coverage and Review Burden (ResNet-50 448$\times$448, Class-Level; $T=1.5703$)}
+\label{tab:conformal}
+\centering
+\small
+\begin{tabular}{@{}cccccccc@{}}
+\toprule
+$\alpha$ & \textbf{Target} & \multicolumn{2}{c}{\textbf{Coverage}} & \multicolumn{2}{c}{\textbf{Flagged (\%)}} & \textbf{Q/Img} & \textbf{0-Q} \\
+\cmidrule(lr){3-4} \cmidrule(lr){5-6}
+ & $1-\alpha$ & Val & Test & Val & Test & (Test) & (Test) \\
+\midrule
+0.05 & 0.95 & 0.9533 & \textbf{0.9542} & 3.76 & 3.52 & 3.94 & 39.5\% \\
+0.10 & 0.90 & 0.9040 & \textbf{0.9076} & 9.11 & 8.60 & 9.63 & 18.6\% \\
+0.20 & 0.80 & 0.8029 & \textbf{0.8099} & 19.52 & 18.74 & 20.99 & 4.8\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Fixed-Budget and Hybrid Adaptive-Budget Interventions (RQ3, RQ4)}
+To separate multi-seed variance from single-run bootstrap confidence intervals, Table~\ref{tab:multiseed_primary} reports our primary \textbf{three-seed official test results} (seeds 42, 1, 2) and ensemble, while Table~\ref{tab:fixed_k} reports single-run \textbf{seed-42} paired bootstrap 95\% CIs ($B=2{,}000$) on the same 5,794 test images. Over three seeds, the black-box ResNet-50 (@448) attains $83.14 \pm 0.23\%$ accuracy, the CBM baseline attains $80.94 \pm 0.19\%$ (macro-F1 $81.16 \pm 0.21\%$), and lowest-confidence oracle feedback (P1) lifts accuracy to $88.58 \pm 0.23\%$ ($k=5$), $92.65 \pm 0.17\%$ ($k=10$), and $97.13 \pm 0.22\%$ ($k=20$).
+
+\begin{table}[htbp]
+\caption{Primary Three-Seed Official Test Results and Ensemble (ResNet-50 448$\times$448, $n=5{,}794$, \%)}
+\label{tab:multiseed_primary}
+\centering
+\scriptsize
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+\textbf{Run} & \textbf{BB Acc} & \textbf{CBM Acc} & \textbf{CBM F1} & \textbf{P1 $k=5$} & \textbf{P1 $k=10$} & \textbf{P1 $k=20$} \\
+\midrule
+Seed 42 & 82.90 & 80.93 & 81.16 & 88.33 & 92.68 & 97.05 \\
+Seed 1 & 83.36 & 80.76 & 80.95 & 88.63 & 92.80 & 97.38 \\
+Seed 2 & 83.15 & 81.14 & 81.37 & 88.78 & 92.47 & 96.96 \\
+\midrule
+\textbf{Mean $\pm$ SD} & \textbf{83.14$\pm$0.23} & \textbf{80.94$\pm$0.19} & \textbf{81.16$\pm$0.21} & \textbf{88.58$\pm$0.23} & \textbf{92.65$\pm$0.17} & \textbf{97.13$\pm$0.22} \\
+Ensemble & 83.97 & 81.98 & 82.17 & 89.56 & 93.37 & 97.55 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+In the separate seed-42 Cell K evaluation ($n=5{,}794$, black-box 82.90\%, CBM baseline 81.24\%, macro-F1 81.41\%, test ECE 0.0022), Table~\ref{tab:fixed_k} shows that targeted uncertainty selection vastly outperforms random selection at every budget (confirming \textbf{H3}): P1 achieves 88.97\% ($k=5$), 93.22\% ($k=10$), and 97.29\% ($k=20$), compared with 82.26\%, 83.36\%, and 85.99\% for random selection (P3). S1 (direct binary 0/1) and S2 (Q90/Q10 training-percentile logits) produced \emph{identical} test accuracy across every tested budget and policy because calibrated class-level logits exhibit large magnitude, mapping Q90/Q10 through $\sigma(\cdot)$ nearly to $\{0,1\}$ (supporting \textbf{H4}). On seed 42 qualitative error tracking, baseline errors total 1,107 / 5,794 test images; P1 corrects \textbf{10.0\%} (111) with $k=1$, \textbf{26.7\%} (296) with $k=3$, \textbf{39.3\%} (435) with $k=5$, and \textbf{61.7\%} (683) with $k=10$.
+
+\begin{table}[htbp]
+\caption{Seed-42 Single-Run Official Test Accuracy (\%) and 95\% Paired Bootstrap CIs Under Fixed Budget $k$ ($n=5{,}794$, S1 = S2)}
+\label{tab:fixed_k}
+\centering
+\small
+\begin{tabular}{@{}clcc@{}}
+\toprule
+$k$ & \textbf{Policy} & \textbf{Accuracy [95\% CI]} & \textbf{$\Delta$ vs.\ P3 [95\% CI]} \\
+\midrule
+0 & CBM baseline & 81.24 [80.24, 82.22] & -- \\
+\midrule
+\multirow{3}{*}{5} & P1 Low-conf & \textbf{88.97} [88.16, 89.77] & +6.71 [+6.09, +7.39] \\
+ & P2 Conformal & 88.78 [87.97, 89.59] & +6.52 [+5.90, +7.17] \\
+ & P3 Random & 82.26 [81.29, 83.19] & -- \\
+\midrule
+\multirow{3}{*}{10} & P1 Low-conf & \textbf{93.22} [92.56, 93.89] & +9.86 [+9.13, +10.63] \\
+ & P2 Conformal & 93.06 [92.42, 93.72] & +9.70 [+8.98, +10.45] \\
+ & P3 Random & 83.36 [82.45, 84.25] & -- \\
+\midrule
+\multirow{3}{*}{20} & P1 Low-conf & \textbf{97.29} [96.88, 97.67] & +11.30 [+10.55, +12.03] \\
+ & P2 Conformal & 96.91 [96.48, 97.34] & +10.92 [+10.18, +11.64] \\
+ & P3 Random & 85.99 [85.21, 86.77] & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Crucially, Table~\ref{tab:hybrid} evaluates our \emph{Hybrid adaptive-budget policy} on the official test set at matched average query counts. Allowing conformal prediction to set the per-image query count $k_i$ while using calibrated confidence ranking to choose which $k_i$ concepts to edit significantly outperforms both P2 flagged-only and fixed-$k$ P1 across all three $\alpha$ levels: at $\alpha=0.05$ (avg.\ 3.94 q/img), Hybrid achieves \textbf{90.37\%} (+2.42 pp vs.\ fixed $k=4$, CI $[+1.83, +3.02]$; +1.16 pp vs.\ P2); at $\alpha=0.10$ (avg.\ 9.63 q/img), Hybrid achieves \textbf{95.31\%} (+2.09 pp vs.\ fixed $k=10$, CI $[+1.57, +2.61]$; +0.97 pp vs.\ P2); and at $\alpha=0.20$ (avg.\ 20.99 q/img), Hybrid reaches \textbf{98.29\%} (+0.83 pp vs.\ fixed $k=21$).
+
+\begin{table}[htbp]
+\caption{Adaptive-Budget Hybrid Policy on Official Test Set ($n=5{,}794$, S1, 95\% Paired Bootstrap CIs)}
+\label{tab:hybrid}
+\centering
+\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Policy} & $\alpha=0.05$ & $\alpha=0.10$ & $\alpha=0.20$ \\
+ & (avg.\ 3.94 q) & (avg.\ 9.63 q) & (avg.\ 20.99 q) \\
+\midrule
+Hybrid ($k_i$ + P1) & \textbf{90.37} & \textbf{95.31} & \textbf{98.29} \\
+P2 Flagged-only & 89.21 & 94.34 & 97.51 \\
+P1 Fixed-$k$ (4/10/21) & 87.95 & 93.22 & 97.46 \\
+Random (same $k_i$) & 83.74 & 86.39 & 90.00 \\
+\midrule
+$\Delta$ Hybrid $-$ P1 fixed & +2.42 [+1.83,+3.02] & +2.09 [+1.57,+2.61] & +0.83 [+0.45,+1.21] \\
+$\Delta$ Hybrid $-$ P2 & +1.16 [+0.69,+1.62] & +0.97 [+0.62,+1.29] & +0.78 [+0.54,+1.04] \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.98\columnwidth]{figures/fig_intervention_curves.png}
+    \caption{Validation species accuracy versus number of corrected concepts $k$ comparing P1 (lowest calibrated confidence), P2 (conformal-flagged), and P3 (random control) under replacement strategies S1 (left) and S2 (right) on CUB-200-2011.}
+    \label{fig:intervention}
+\end{figure}
+
+\subsection{Multi-Seed Replication, CBM Variants, and Noisy Feedback (RQ5)}
+Table~\ref{tab:multiseed} compares task-head training schemes across three independent backbone seeds ($42, 1, 2$) on the official test split. All three linear formulations achieve virtually identical baseline accuracy ($\approx 80.91\text{--}80.92\%$) and intervention efficiency ($\approx 92.63\text{--}92.65\%$ at $k=10$), while the nonlinear MLP-256 head trails slightly (80.57\% baseline, 92.38\% at $k=10$). Ensembling the three backbone seeds (black-box 83.97\%) elevates CBM no-feedback accuracy to 81.98\% (macro-F1 82.17\%) and P1 intervention accuracy to 89.56\% ($k=5$), 93.37\% ($k=10$), and 97.55\% ($k=20$).
+
+\begin{table}[htbp]
+\caption{Three-Seed Official Test Comparison Across Task-Head Training Schemes (Mean $\pm$ SD, \%, ResNet-50 448$\times$448)}
+\label{tab:multiseed}
+\centering
+\scriptsize
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\textbf{Scheme} & \textbf{Base Acc} & \textbf{F1} & \textbf{P1 $k=5$} & \textbf{P1 $k=10$} & \textbf{P1 $k=20$} \\
+\midrule
+Independent (lin.) & 80.92$\pm$0.17 & 81.16$\pm$0.19 & 88.57$\pm$0.23 & 92.64$\pm$0.15 & 97.14$\pm$0.19 \\
+Sequential (lin.) & 80.92$\pm$0.22 & 81.16$\pm$0.23 & 88.55$\pm$0.24 & 92.65$\pm$0.12 & 97.12$\pm$0.18 \\
+Joint+Int. (lin.) & 80.91$\pm$0.20 & 81.14$\pm$0.21 & 88.55$\pm$0.24 & 92.63$\pm$0.12 & 97.13$\pm$0.19 \\
+Joint+Int. (MLP) & 80.57$\pm$0.16 & 80.75$\pm$0.16 & 88.22$\pm$0.19 & 92.38$\pm$0.18 & 96.92$\pm$0.21 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.96\columnwidth]{figures/fig_baseline_comparison.png}
+    \caption{Three-seed official test comparison across Independent, Sequential, and Joint+Intervention task-head schemes (linear vs.\ MLP-256) on CUB-200-2011.}
+    \label{fig:baselines}
+\end{figure}
+
+Table~\ref{tab:noise} reports robustness to simulated human feedback errors across $\eta \in \{0.00, 0.05, 0.10, 0.20\}$ over three seeds on $\mathcal{D}_{\text{te}}$ (no-feedback baseline: $80.91 \pm 0.20\%$). Although accuracy degrades monotonically with higher error rates (confirming \textbf{H5}), P1 confidence-guided correction still provides \emph{statistically significant} improvements over no feedback even when \textbf{20\% of human answers are flipped}: on seed 42, P1 improves over baseline by +3.19 pp $[+2.55, +3.83]$ at $k=5$, +5.01 pp $[+4.18, +5.89]$ at $k=10$, and +6.42 pp $[+5.33, +7.47]$ at $k=20$. By contrast, random selection (P3) becomes statistically indistinguishable from no feedback under 20\% noise at $k=5$ (+0.12 pp, CI $[-0.03, +0.29]$) and $k=10$ (+0.16 pp, CI $[-0.07, +0.39]$).
+
+\begin{table}[htbp]
+\caption{Official Test Accuracy Under Simulated Feedback Noise (Mean $\pm$ SD, \%, 3 Seeds; Baseline $80.91 \pm 0.20\%$)}
+\label{tab:noise}
+\centering
+\scriptsize
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\textbf{Policy} & $k$ & $\eta=0\%$ & $\eta=5\%$ & $\eta=10\%$ & $\eta=20\%$ \\
+\midrule
+P1 Low-conf & 5 & 88.55$\pm$0.24 & 87.49$\pm$0.34 & 86.51$\pm$0.30 & 84.17$\pm$0.28 \\
+P1 Low-conf & 10 & 92.63$\pm$0.12 & 91.46$\pm$0.12 & 89.91$\pm$0.26 & 86.03$\pm$0.27 \\
+P1 Low-conf & 20 & 97.13$\pm$0.19 & 95.77$\pm$0.27 & 93.72$\pm$0.21 & 87.08$\pm$0.37 \\
+\midrule
+P3 Random & 5 & 81.81$\pm$0.12 & 81.60$\pm$0.11 & 81.43$\pm$0.12 & 81.11$\pm$0.14 \\
+P3 Random & 10 & 82.81$\pm$0.19 & 82.45$\pm$0.18 & 82.10$\pm$0.18 & 81.37$\pm$0.26 \\
+P3 Random & 20 & 85.11$\pm$0.16 & 84.29$\pm$0.22 & 83.43$\pm$0.29 & 81.71$\pm$0.34 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.94\columnwidth]{figures/fig_noisy_feedback.png}
+    \caption{Official test accuracy under simulated human feedback noise ($\eta \in \{0\%, 5\%, 10\%, 20\%\}$) across three seeds, comparing P1 (lowest confidence) against P3 (random control).}
+    \label{fig:noise}
+\end{figure}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.96\columnwidth]{figures/example_ok_3566.png}
+    \vspace{0.15cm}
+    \includegraphics[width=0.96\columnwidth]{figures/example_fail_5697.png}
+    \caption{Qualitative test-set examples showing concept feedback correcting an initially misclassified bird (top, image 3566) and a residual failure case (bottom, image 5697) with $k=3$ queried concepts.}
+    \label{fig:qualitative}
+\end{figure}
+
+\subsection{Leakage and Overconfidence Diagnostics}
+To check whether the task predictor exploits soft probability leakage rather than concept semantics, we compared soft calibrated probabilities (81.50\% val accuracy) against hard binarized $\{0,1\}$ inputs evaluated with the same predictor (79.00\%) and retrained directly on hard binary inputs (78.33\%). The modest 3.17 pp gap indicates that binary concept identities carry the overwhelming majority of species information, though slight residual soft-logit encoding remains. Mean concept confidence exhibits a minor train--val gap (0.9966 train vs.\ 0.9802 val; class-level concept accuracy 1.0000 train vs.\ 0.9797 val), underscoring the necessity of temperature scaling.
+
+\section{Limitations}
+\label{sec:limitations}
+
+This study has five primary limitations that bound interpretation of its findings:
+\begin{enumerate}
+    \item \textbf{Oracle (simulated) feedback only:} All test-time concept corrections are supplied by a ground-truth oracle (with optional uniform random label flipping for noise analysis). Real users may exhibit systematic biases, abstain on ambiguous attributes, or incur differing effort per attribute.
+    \item \textbf{Single dataset:} All experiments were conducted solely on CUB-200-2011; generalization to medical imaging, industrial inspection, or other fine-grained domains remains untested.
+    \item \textbf{No human-subject study:} Usability, cognitive load, and actual correction time were not measured with human participants.
+    \item \textbf{No measurable gain from intervention-aware training (negative result):} Across three seeds, our intervention-aware (Joint) linear predictor matched Independent and Sequential linear predictors within $\le 0.02$ percentage points across both no-feedback accuracy and fixed-budget interventions (Table~\ref{tab:multiseed}), providing no evidence that random-replacement training improves linear task heads here.
+    \item \textbf{Backbone accuracy below state of the art:} Our ResNet-50 @448 black-box ($83.14 \pm 0.23\%$) and CBM ($80.94 \pm 0.19\%$) accuracies lie below published Vision Transformer and part-based fine-grained recognition methods on CUB-200-2011. In addition, class-level majority-vote targets discard valid intra-species variation (e.g., sexual dimorphism), marginal conformal coverage does not guarantee correctness on individual flagged concepts, and dependency-aware propagation (e.g., SCBM \cite{vandenhirtz2024stochastic}, CREAM \cite{kalampalikis2026cream}) is left to future work.
+\end{enumerate}
+
+\section{Conclusion and Future Work}
+\label{sec:conclusion}
+
+We presented a reproducible, leak-free evaluation of calibrated uncertainty-aware Concept Bottleneck Models on CUB-200-2011. After diagnosing per-image annotation noise as the primary cause of negative intervention outcomes, class-level fine-tuning paired with temperature scaling (ECE $0.0088 \rightarrow 0.0027$ val, $0.0022$ test) and split conformal prediction (test coverage 0.9542 / 0.9076 / 0.8099) enabled highly efficient human--AI correction. Under fixed budgets, lowest-confidence and conformal policies outperformed random selection by +6.52 to +11.30 percentage points; our hybrid adaptive-budget policy further improved accuracy to 90.37\% (3.94 q/img), 95.31\% (9.63 q/img), and 98.29\% (20.99 q/img), retaining significant gains even at 20\% feedback noise. Future work will connect the finalized calibrated checkpoints to the interactive Streamlit interface, extend class-level calibration to ViT-Base/16 and attention/multiscale backbones (E3--E7), incorporate real human-subject usability studies, and explore dependency-aware propagation via SCBM and CREAM.
+
+\section*{Acknowledgment}
+The author thanks the Department of Computer Science and Engineering at Northern University Bangladesh and course instructor Ayesha Siddiqua for academic guidance throughout CSE 4385.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}

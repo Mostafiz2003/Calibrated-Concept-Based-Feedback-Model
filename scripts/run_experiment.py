@@ -72,7 +72,16 @@ def main():
     parser.add_argument("--backbone-lr", type=float, default=None, help="Backbone learning rate")
     parser.add_argument("--lambda-concept", type=float, default=0.2, help="Auxiliary concept loss weight")
     parser.add_argument("--device", type=str, default="auto", help="Compute device ('cuda', 'cpu', 'auto')")
-    parser.add_argument("--checkpoint-dir", type=str, default="outputs/checkpoints", help="Directory for checkpoints")
+    parser.add_argument("--dataset-root", type=str, default=None, help="Path to CUB_200_2011 dataset directory")
+    parser.add_argument("--manifest-path", type=str, default=None, help="Path to dataset_manifest.json")
+    parser.add_argument("--concept-mapping-path", type=str, default=None, help="Path to selected_concepts_112.json")
+    parser.add_argument(
+        "--output-root",
+        type=str,
+        default=None,
+        help="Root directory for persistent checkpoints and experiment logs (e.g., Google Drive path)",
+    )
+    parser.add_argument("--checkpoint-dir", type=str, default=None, help="Override directory for checkpoints")
     parser.add_argument("--smoke-test", action="store_true", help="Run 2-batch smoke test only (no full training)")
     parser.add_argument("--resume", action="store_true", help="Resume from latest valid checkpoint")
     parser.add_argument("--use-amp", action="store_true", help="Enable Automatic Mixed Precision on GPU")
@@ -100,7 +109,23 @@ def main():
     set_seed(42)
 
     experiment_id = f"{args.model}_cub200"
-    checkpoint_dir = PROJECT_ROOT / args.checkpoint_dir / args.model
+
+    if args.output_root is not None:
+        output_root = Path(args.output_root)
+        if not output_root.is_absolute():
+            output_root = PROJECT_ROOT / output_root
+    else:
+        output_root = PROJECT_ROOT / "outputs"
+
+    if args.checkpoint_dir is not None:
+        ckpt_base = Path(args.checkpoint_dir)
+        if not ckpt_base.is_absolute():
+            ckpt_base = PROJECT_ROOT / ckpt_base
+        checkpoint_dir = ckpt_base / args.model
+    else:
+        checkpoint_dir = output_root / "checkpoints" / args.model
+
+    exp_registry_dir = output_root / "experiment_registry"
 
     print("=" * 75)
     print("      MULTI-TASK BIRD RECOGNITION EXPERIMENT RUNNER                    ")
@@ -122,6 +147,7 @@ def main():
         num_classes=200,
         num_concepts=112,
         pretrained=True,
+        config=model_cfg.get("model", {}),
     )
     if hasattr(model, "get_parameter_counts"):
         pcounts = model.get_parameter_counts()
@@ -147,32 +173,25 @@ def main():
 
     # 5. Checkpoint & Experiment Managers
     ckpt_mgr = CheckpointManager(checkpoint_dir, experiment_id)
-    exp_mgr = ExperimentManager(PROJECT_ROOT / "outputs/experiment_registry")
-    early_stopping = EarlyStopping(patience=10, mode="max")
-
-    if args.resume and ckpt_mgr.has_checkpoint():
-        print("\n[3/5] Resuming from existing checkpoint...")
-        ckpt_mgr.load_latest_checkpoint(
-            model=model,
-            optimizer=optimizer,
-            scheduler=lr_scheduler,
-            early_stopping=early_stopping,
-            device=device,
-        )
-    else:
-        print("\n[3/5] Initializing clean experiment registration...")
-        exp_mgr.register_experiment(
-            experiment_id=experiment_id,
-            model_name=args.model,
-            config=model_cfg,
-            total_params=sum(p.numel() for p in model.parameters()),
-        )
+    exp_mgr = ExperimentManager(exp_registry_dir)
+    patience = int(train_cfg.get("early_stopping_patience", 10))
+    early_stopping = EarlyStopping(patience=patience, mode="max")
 
     # 6. DataLoaders (Train and Val ONLY)
     print("\n[4/5] Loading train and validation DataLoaders...")
+    preproc_cfg = model_cfg.get("preprocessing", {})
+    input_size = int(model_cfg.get("model", {}).get("input_size", 224))
     loaders = create_cub_dataloaders(
         config=default_cfg,
+        dataset_root=args.dataset_root,
+        manifest_path=args.manifest_path,
+        concept_mapping_path=args.concept_mapping_path,
         batch_size=batch_size,
+        image_size=input_size,
+        mean=preproc_cfg.get("mean"),
+        std=preproc_cfg.get("std"),
+        interpolation=preproc_cfg.get("interpolation"),
+        crop_pct=preproc_cfg.get("crop_pct"),
         splits=("train", "val"),  # Strictly isolates calib and test!
         allow_test_split=False,
     )
@@ -180,6 +199,7 @@ def main():
     # 7. Multi-Task Trainer
     print("\n[5/5] Instantiating MultiTaskRecognitionTrainer...")
     criterion = MultiTaskRecognitionLoss(lambda_concept=lambda_c)
+    grad_accum_steps = int(train_cfg.get("gradient_accumulation_steps", 1))
     trainer = MultiTaskRecognitionTrainer(
         model=model,
         train_loader=loaders["train"],
@@ -192,8 +212,29 @@ def main():
         early_stopping=early_stopping,
         experiment_manager=exp_mgr,
         use_amp=args.use_amp,
+        gradient_accumulation_steps=grad_accum_steps,
         config=model_cfg,
     )
+
+    if args.resume and ckpt_mgr.has_checkpoint():
+        print("\n[3/5] Resuming from existing checkpoint...")
+        checkpoint = ckpt_mgr.load_latest_checkpoint(
+            model=model,
+            optimizer=optimizer,
+            scheduler=lr_scheduler,
+            scaler=trainer.scaler,
+            early_stopping=early_stopping,
+            device=device,
+        )
+        trainer.current_epoch = int(checkpoint["epoch"])
+    else:
+        print("\n[3/5] Initializing clean experiment registration...")
+        exp_mgr.register_experiment(
+            experiment_id=experiment_id,
+            model_name=args.model,
+            config=model_cfg,
+            total_params=sum(p.numel() for p in model.parameters()),
+        )
 
     if args.smoke_test:
         print("\n--> EXECUTING SMOKE TEST ONLY (1 epoch, 2 train batches, 1 val batch)...")

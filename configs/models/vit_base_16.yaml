@@ -1,0 +1,32 @@
+# ==============================================================================
+# Model Configuration: ViT-Base/16 Dual-Head (Experiment ID: E7)
+# ==============================================================================
+
+model:
+  name: "vit_base_16"
+  experiment_id: "E7"
+  description: "ImageNet-21k pretrained + ImageNet-1k fine-tuned ViT-Base/16 + Dual Heads"
+  timm_model_name: "vit_base_patch16_224.augreg_in21k_ft_in1k"
+  input_size: 224
+  num_classes: 200
+  num_concepts: 112
+  feature_dim: 768
+  pretrained: true
+
+preprocessing:
+  # Resolved from timm.data.resolve_model_data_config() for vit_base_patch16_224.augreg_in21k_ft_in1k
+  mean: [0.5, 0.5, 0.5]
+  std: [0.5, 0.5, 0.5]
+  interpolation: "bicubic"
+  crop_pct: 0.9
+
+training:
+  batch_size: 8
+  gradient_accumulation_steps: 4
+  num_epochs: 40
+  backbone_lr: 0.00003
+  head_lr: 0.001
+  weight_decay: 0.05
+  lambda_species: 1.0
+  lambda_concept: 0.2
+  early_stopping_patience: 10

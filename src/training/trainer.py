@@ -90,6 +90,7 @@ class MultiTaskRecognitionTrainer:
 
         self.current_epoch: int = 0
         self.best_species_top1: float = 0.0
+        self._last_epoch_optimizer_steps: int = 0
 
     def train_one_epoch(self, max_batches: Optional[int] = None) -> Dict[str, float]:
         """Runs one epoch of multi-task training."""
@@ -98,11 +99,15 @@ class MultiTaskRecognitionTrainer:
         total_species_loss = 0.0
         total_concept_loss = 0.0
         batch_count = 0
+        optimizer_steps_taken = 0
 
         all_species_logits: List[np.ndarray] = []
         all_species_targets: List[np.ndarray] = []
         all_concept_logits: List[np.ndarray] = []
         all_concept_targets: List[np.ndarray] = []
+
+        num_loader_batches = len(self.train_loader)
+        total_batches = min(num_loader_batches, max_batches) if max_batches is not None else num_loader_batches
 
         self.optimizer.zero_grad()
 
@@ -114,23 +119,36 @@ class MultiTaskRecognitionTrainer:
             species_targets = batch["species_label"].to(self.device, non_blocking=True)
             concept_targets = batch["concept_labels"].to(self.device, non_blocking=True)
 
+            # Scale loss by exact number of batches in the current accumulation group
+            group_start = (batch_idx // self.gradient_accumulation_steps) * self.gradient_accumulation_steps
+            group_end = min(group_start + self.gradient_accumulation_steps, total_batches)
+            current_group_size = max(1, group_end - group_start)
+
             with torch.cuda.amp.autocast(enabled=self.use_amp):
                 outputs = self.model(images)
                 loss_dict = self.criterion(outputs, species_targets, concept_targets)
-                loss = loss_dict["total_loss"] / self.gradient_accumulation_steps
+                loss = loss_dict["total_loss"] / current_group_size
 
             if not torch.isfinite(loss):
                 raise RuntimeError(f"Non-finite loss ({loss.item()}) at train batch {batch_idx}")
 
             self.scaler.scale(loss).backward()
 
-            if (batch_idx + 1) % self.gradient_accumulation_steps == 0 or (batch_idx + 1) == len(self.train_loader):
+            is_step_batch = (
+                (batch_idx + 1) % self.gradient_accumulation_steps == 0
+                or (batch_idx + 1) == total_batches
+            )
+            if is_step_batch:
                 if self.max_grad_norm > 0:
                     self.scaler.unscale_(self.optimizer)
                     torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.max_grad_norm)
 
+                prev_scale = self.scaler.get_scale() if self.use_amp else None
                 self.scaler.step(self.optimizer)
                 self.scaler.update()
+                step_skipped = self.use_amp and (self.scaler.get_scale() < prev_scale)
+                if not step_skipped:
+                    optimizer_steps_taken += 1
                 self.optimizer.zero_grad()
 
             total_loss += loss_dict["total_loss"].item()
@@ -143,8 +161,10 @@ class MultiTaskRecognitionTrainer:
             all_concept_logits.append(outputs.concept_logits.detach().cpu().numpy())
             all_concept_targets.append(concept_targets.detach().cpu().numpy())
 
+        self._last_epoch_optimizer_steps = optimizer_steps_taken
+
         if batch_count == 0:
-            return {"total_loss": 0.0, "species_top1_acc": 0.0, "concept_macro_f1": 0.0}
+            return {"total_loss": 0.0, "species_top1_accuracy": 0.0, "concept_macro_f1": 0.0}
 
         metrics = compute_recognition_metrics(
             concept_logits=np.vstack(all_concept_logits),
@@ -199,7 +219,7 @@ class MultiTaskRecognitionTrainer:
             all_concept_targets.append(concept_targets.detach().cpu().numpy())
 
         if batch_count == 0:
-            return {"total_loss": 0.0, "species_top1_acc": 0.0, "concept_macro_f1": 0.0}
+            return {"total_loss": 0.0, "species_top1_accuracy": 0.0, "concept_macro_f1": 0.0}
 
         metrics = compute_recognition_metrics(
             concept_logits=np.vstack(all_concept_logits),
@@ -243,18 +263,18 @@ class MultiTaskRecognitionTrainer:
             train_metrics = self.train_one_epoch(max_batches=max_train_batches)
             val_metrics = self.evaluate(max_batches=max_val_batches)
 
-            if self.lr_scheduler is not None:
+            if self.lr_scheduler is not None and self._last_epoch_optimizer_steps > 0:
                 self.lr_scheduler.step()
 
             # Monitored metric is species Top-1 accuracy (primary research objective)
-            monitored_val = val_metrics.get("species_top1_acc", 0.0)
+            monitored_val = val_metrics.get("species_top1_accuracy", 0.0)
             is_best = self.early_stopping.update(monitored_val, epoch)
 
             elapsed = time.time() - t0
             logger.info(
                 f"Epoch {epoch:02d}/{target_epochs:02d} [{elapsed:.1f}s] - "
-                f"Train Loss: {train_metrics['total_loss']:.4f} (Sp: {train_metrics['species_top1_acc']*100:.1f}%, C: {train_metrics['concept_macro_f1']*100:.1f}%) | "
-                f"Val Loss: {val_metrics['total_loss']:.4f} (Sp: {val_metrics['species_top1_acc']*100:.1f}%, C: {val_metrics['concept_macro_f1']*100:.1f}%)"
+                f"Train Loss: {train_metrics['total_loss']:.4f} (Sp: {train_metrics['species_top1_accuracy']*100:.1f}%, C: {train_metrics['concept_macro_f1']*100:.1f}%) | "
+                f"Val Loss: {val_metrics['total_loss']:.4f} (Sp: {val_metrics['species_top1_accuracy']*100:.1f}%, C: {val_metrics['concept_macro_f1']*100:.1f}%)"
                 f"{' [BEST]' if is_best else ''}"
             )
 

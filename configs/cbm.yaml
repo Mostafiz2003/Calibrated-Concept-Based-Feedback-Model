@@ -1,0 +1,61 @@
+# ==============================================================================
+# Calibrated Concept-Based Feedback Model (CSE 4385)
+# True Concept Bottleneck Model (CBM) Configuration
+# ==============================================================================
+
+project:
+  name: "Calibrated Concept-Based Feedback Model"
+  course: "CSE 4385: AI and Expert System Lab"
+  institution: "Northern University Bangladesh"
+  version: "0.3.0-cbm"
+  model_family: "True Concept Bottleneck Model (CBM)"
+
+reproducibility:
+  seed: 0
+  seeds: [0, 1, 2]
+  deterministic_cudnn: true
+
+data:
+  dataset_root: "data/CUB_200_2011"
+  concept_mapping_path: "data/selected_concepts_112.json"
+  manifest_path: "outputs/dataset_manifest.json"
+  concept_label_mode: "class_level"  # Options: "class_level" (majority vote on train), "image_level"
+  image_size: 224
+  num_classes: 200
+  num_concepts: 112
+
+split_roles:
+  train: "Model optimization (backbone, concept encoder, task head) - 4,794 images (~80%)"
+  validation: "Model selection, early stopping, and post-hoc temperature scaling - 600 images (10%, 3/class)"
+  calibration: "Split conformal prediction quantile calibration only - 600 images (10%, 3/class)"
+  test: "Official benchmark locked evaluation only - 5,794 images (LOCKED)"
+
+model:
+  backbone: "resnet50"  # Default: resnet50 (2048-d); documented fallback: resnet18 (512-d)
+  fallback_backbone: "resnet18"
+  pretrained: true
+  n_concepts: 112
+  n_classes: 200
+  task_head: "linear"   # Options: "linear" (Linear 112->200), "mlp" (Sequential 112->256->200)
+  mlp_hidden_dim: 256
+  task_input: "probabilities"  # Options: "probabilities" (default), "logits"
+
+loss:
+  concept_pos_weight: null     # No positive weight multiplier in main runs (null)
+
+cbm:
+  # Variants: "joint", "sequential", "independent"
+  variant: "joint"
+  joint_lambda: 0.5     # Weight multiplier for concept BCE loss: L_total = L_task + joint_lambda * L_concept
+
+training:
+  optimizer: "AdamW"
+  learning_rate: 0.0001
+  weight_decay: 0.0001
+  batch_size: 32
+  num_epochs: 20
+  num_workers: 4
+  use_amp: true         # Automatic Mixed Precision on GPU
+  gradient_clip_val: 1.0
+  early_stopping_patience: 5
+  checkpoint_dir: "outputs/cbm_checkpoints"

@@ -46,3 +46,4 @@ paths:
   concept_mapping_path: "data/selected_concepts_112.json"
   checkpoint_dir: "outputs/smoke_test/resnet50_smoke_test"
   output_results_json: "outputs/smoke_test/resnet50_smoke_test_results.json"
+

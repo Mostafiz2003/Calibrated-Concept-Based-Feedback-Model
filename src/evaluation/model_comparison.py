@@ -128,7 +128,7 @@ def save_model_comparison_reports(
     for r in comparison_records:
         md_content += (
             f"| `{r['model_name']}` | {r.get('experiment_id', 'N/A')} | {r.get('total_params', 0):,} | "
-            f"**{r.get('species_top1_acc', 0.0)*100:.2f}%** | {r.get('species_top5_acc', 0.0)*100:.2f}% | "
+            f"**{r.get('species_top1_accuracy', 0.0)*100:.2f}%** | {r.get('species_top5_accuracy', 0.0)*100:.2f}% | "
             f"{r.get('species_macro_f1', 0.0):.4f} | {r.get('concept_macro_f1', 0.0):.4f} | "
             f"{r.get('concept_micro_f1', 0.0):.4f} | {r.get('total_loss', 0.0):.4f} |\n"
         )

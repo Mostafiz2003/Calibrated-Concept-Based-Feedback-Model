@@ -106,3 +106,4 @@ print(f"       Peak VRAM: {results['hardware']['peak_gpu_memory_gb']} GB")
 print(f"       Optimizer updated: {results['training_step']['optimizer_updated']}")
 print(f"       Checkpoint verified: {results['checkpoint_verification']['reload_verified']}")
 ```
+
